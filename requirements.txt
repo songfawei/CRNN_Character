@@ -1,0 +1,6 @@
+# 训练与推理依赖（纯 CPU 可用）
+torch==2.14.1
+onnxruntime==1.23.2
+onnxscript==0.7.2
+numpy>=2.0
+Pillow>=10.0

@@ -1,0 +1,27 @@
+# 冒烟测试配置：只跑 120 张小样本，用于验证「配置驱动 + 自动备数据 + best/last」是否正常
+# 正式训练请用 default.yaml
+
+data:
+  images: data/_smoke/img
+  labels: data/_smoke/label
+  out: data/_smoke/rec
+  auto_prepare: true
+  val_ratio: 0.2
+  padding: 4
+  max_gap_ratio: 1.2
+  min_row_width_ratio: 0.2
+  seed: 20260101
+
+train:
+  epochs: 5
+  batch: 16
+  lr: 0.001
+  weight_decay: 0.0001
+  workers: 0
+  patience: 20
+  save_period: 2
+  device: cpu
+  extra_chars: ""
+
+output:
+  dir: crnn_runs/_smoke
