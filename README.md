@@ -69,6 +69,7 @@ tools/               辅助脚本
   check_edge_ink.py  裁剪质量检测（左右边缘笔画残留）
   probe_dataset.py   数据集摸底（字符框分布，只读）
 docs/                已知问题与踩坑记录
+tests/               单元测试与续训集成测试
 crnn_runs/           训练产物
 开始训练.bat         双击即用（读 default.yaml）
 ```
@@ -157,6 +158,21 @@ crnn_runs/           训练产物
 
 `report.txt` 会写清每张图为什么被剔除，数据问题是本项目的主要瓶颈，出问题先看它。
 
+建数据集之前会先做一次**字符覆盖校验**：`Charset.encode()` 遇到表外字符是静默跳过的
+（`'6A0428000T'` 用数字表编码会变成 `'60428000'`），标签被削短却不报错。所以只要
+train/val 里出现字符表没有的字符，训练会直接退出并列出缺哪些字。
+
+## 测试
+
+```bash
+.venv/Scripts/python -m unittest discover -s tests -t . -v
+```
+
+`tests/test_train_guards.py`、`tests/test_charset.py` 是纯逻辑单测（毫秒级）；
+`tests/test_resume_integration.py` 会用临时目录里合成的小权重真跑 1 个 epoch
+（约 10 秒），验证续训的轮次守卫、历史续写与字符覆盖校验；`tests/test_eval_tool.py`
+是评估脚本的冒烟。集成测试不碰 `crnn_runs/`。
+
 ## 训练产物
 
 ```
@@ -180,6 +196,7 @@ crnn_runs/full_v1/
 
 续训会写回原来的 run 目录（不会另起一个），并从上次结束时的学习率接着衰减——
 按新总轮数重算会把 lr 从 1.1e-4 拉回 8.6e-4，把收敛好的模型踢飞。
+`history.json` 也是接着旧记录往后追加，不会把前几轮的曲线冲掉。
 
 **用旧模型起步**（新实验、不继承轮次与优化器）：
 
@@ -230,5 +247,7 @@ numpy 2.2.6                 pillow 12.x          pyyaml 6.0.2
 | Windows 上 DataLoader 报错 / 卡住 | 配置里 `workers: 0` |
 | 训练说「数据集已变化」并重建 | 正常，标注文件增删或改名会触发指纹变化 |
 | 换了数据集但没重建 | `--rebuild` 强制重建 |
+| 续训报「续训轮次不足」 | `--epochs` 必须大于权重里记录的轮次（默认配置只有 5），调大即可 |
+| 训练启动就报「不在字符表中」 | 字符表与数据不一致（续训或 `--init` 换了数据集），补 `extra_chars` 或重训 |
 | 输出目录多出 `full_v1_2` | 目录已存在不覆盖，换 `--out` 指定或手动清理 |
 | 推理结果字符不在预期集合 | 检查 `charset.json` 是否与权重配套 |
