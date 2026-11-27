@@ -32,6 +32,8 @@ def _stems() -> set:
 class EvalToolTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
+        if not (DATA / "train.txt").exists():
+            raise unittest.SkipTest("缺少 data/rec_dataset/train.txt，跳过评估脚本测试")
         if not WEIGHT.exists():
             raise unittest.SkipTest(f"缺少权重 {WEIGHT.name}")
 

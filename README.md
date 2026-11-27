@@ -1,5 +1,7 @@
 # 钢板喷印板号识别（CRNN）
 
+仓库：<https://github.com/songfawei/CRNN_Character.git>
+
 纯 CPU 可训练、可导出 ONNX 的端到端识别方案，用于识别钢板表面点阵喷码版号
 （当前数据集为 10~11 位纯数字，如 `65405347200`；历史数据含字母，如 `6A0428000T`）。
 
@@ -72,6 +74,23 @@ docs/                已知问题与踩坑记录
 tests/               单元测试与续训集成测试
 crnn_runs/           训练产物
 开始训练.bat         双击即用（读 default.yaml）
+```
+
+## 环境准备
+
+下文所有命令都写成 `.venv/Scripts/python`，所以先建虚拟环境（Windows + CPU，实测 Python 3.10.6）：
+
+```bash
+python -m venv .venv
+.venv/Scripts/python -m pip install -U pip
+.venv/Scripts/python -m pip install -r requirements.txt
+.venv/Scripts/python -m pip install pyyaml   # requirements.txt 暂未列出，必须先补
+```
+
+装完自检：
+
+```bash
+.venv/Scripts/python -c "import torch, onnxruntime, yaml; print(torch.__version__)"
 ```
 
 ## 快速开始
@@ -172,6 +191,9 @@ train/val 里出现字符表没有的字符，训练会直接退出并列出缺�
 `tests/test_resume_integration.py` 会用临时目录里合成的小权重真跑 1 个 epoch
 （约 10 秒），验证续训的轮次守卫、历史续写与字符覆盖校验；`tests/test_eval_tool.py`
 是评估脚本的冒烟。集成测试不碰 `crnn_runs/`。
+
+当前共 22 项，全跑一遍约 22 秒。集成测试依赖 `data/rec_dataset/` 与
+`crnn_runs/full_v1/weights/best.pth`（两者都不入库），缺失时自动 skip 而不是失败。
 
 ## 训练产物
 
