@@ -40,7 +40,7 @@ import torch.nn as nn
 import yaml
 from torch.utils.data import DataLoader
 
-from crnn.charset import Charset
+from crnn.charset import Charset, missing_chars
 from crnn.dataset import RecDataset, collate_ctc
 from crnn.decode import edit_distance, greedy_decode
 from crnn.model import build_model, count_params
@@ -64,6 +64,46 @@ def load_config(path: Path) -> Dict[str, Any]:
 def _abs(root: Path, p: str | Path) -> Path:
     path = Path(p)
     return path if path.is_absolute() else (root / path)
+
+
+def load_history(path: Path) -> list:
+    """读已有的 history.json；不存在或损坏时返回空列表。
+
+    续训时必须在旧历史上追加，而不是从零开始——否则一个 run 的
+    history.json 只剩最后几轮，前面几轮的曲线就永久丢了。
+    """
+    if not path.exists():
+        return []
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError, ValueError):
+        return []
+    return data if isinstance(data, list) else []
+
+
+def should_drop_last(num_samples: int, batch: int) -> bool:
+    """是否丢掉最后一个不足 batch 的批次。
+
+    只在余数恰好为 1 时丢：单个样本会让 BatchNorm 报错。
+    余数更大时保留——原来 `num_samples > batch` 就丢整批，
+    95 张配 batch 32 会每轮丢掉 31 张（33% 的样本永远看不到）。
+    """
+    if num_samples <= batch:
+        return False
+    return num_samples % batch == 1
+
+
+def validate_resume_epochs(epochs: int, start_epoch: int) -> None:
+    """续训前检查总轮数是否真的比当前轮次大。
+
+    否则 range(start, epochs+1) 为空，训练循环一轮都不跑，
+    却照样把 history.json 覆写成 []，看起来还像「训练成功」。
+    """
+    if start_epoch > epochs:
+        raise SystemExit(
+            f"续训轮次不足：权重已训到 epoch {start_epoch - 1}，而 --epochs={epochs}。\n"
+            f"  训练循环会一轮都不执行。请把 --epochs 设成大于 {start_epoch - 1}，"
+            f"或直接去掉 --resume 开新实验。")
 
 
 def _labels_fingerprint(labels: Path) -> str:
@@ -292,6 +332,19 @@ def main() -> int:
     print(f"字符表 {len(charset.chars)} 类 + blank = {charset.num_classes} 类")
     print(f"字符：{''.join(charset.chars)}")
 
+    # 建数据集前先校验覆盖：encode() 遇到表外字符是静默跳过的，
+    # 标签会被削短而不报错（'6A0428000T' → '60428000'），训练出来的是错文本。
+    all_texts = [line.split("\t")[1] for f in (train_txt, val_txt)
+                 for line in f.read_text(encoding="utf-8").splitlines() if "\t" in line]
+    lack = missing_chars(all_texts, charset)
+    if lack:
+        raise SystemExit(
+            f"标签里有 {len(lack)} 个字符不在字符表中：{''.join(lack)}\n"
+            f"  当前字符表：{''.join(charset.chars)}\n"
+            f"  继续训练会把这些字符静默丢弃、标签被削短。\n"
+            f"  续训或 --init 时请确认字符表与数据一致，"
+            f"或在配置里用 extra_chars 补齐。")
+
     train_ds = RecDataset(train_txt, data_dir, charset, training=True, seed=0)
     val_ds = RecDataset(val_txt, data_dir, charset, training=False)
     print(f"训练 {len(train_ds)} 条，验证 {len(val_ds)} 条")
@@ -300,7 +353,7 @@ def main() -> int:
     workers = int(t["workers"])
     train_loader = DataLoader(train_ds, batch_size=batch, shuffle=True,
                               collate_fn=collate_ctc, num_workers=workers,
-                              drop_last=len(train_ds) > batch)
+                              drop_last=should_drop_last(len(train_ds), batch))
     val_loader = DataLoader(val_ds, batch_size=batch, shuffle=False,
                             collate_fn=collate_ctc, num_workers=workers)
 
@@ -320,6 +373,7 @@ def main() -> int:
         if "optimizer" in resume_state:
             optimizer.load_state_dict(resume_state["optimizer"])
         start_epoch = int(resume_state.get("epoch", 0)) + 1
+        validate_resume_epochs(int(t["epochs"]), start_epoch)
         best_acc = float(resume_state.get("best_acc", -1.0))
         best_epoch = int(resume_state.get("best_epoch", 0))
         # 从上次结束时的学习率接着衰减，而不是按新的总轮数重新拉高
@@ -328,6 +382,9 @@ def main() -> int:
             base_lr = float(saved_lr)
             min_lr = base_lr * 0.02
             print(f"续训：学习率从 {base_lr:.2e} 接续衰减")
+        else:
+            print(f"警告：权重里没有 lr 记录（旧版保存），学习率会按配置的 "
+                  f"{base_lr:.2e} 重新开始，可能把已收敛的模型踢飞")
         print(f"续训：从 epoch {start_epoch} 开始，此前最佳 {best_acc:.2%}")
     elif args.init:
         state = torch.load(args.init, map_location=device)
@@ -348,7 +405,8 @@ def main() -> int:
     epochs = int(t["epochs"])
     patience = int(t["patience"])
     save_period = int(t["save_period"])
-    history = []
+    # 续训接着写旧的 history，否则前面几轮的曲线会被这份新列表冲掉
+    history = load_history(out / "history.json") if resume_state is not None else []
     started = time.time()
 
     total_steps = len(train_loader)

@@ -16,14 +16,20 @@ sys.path.insert(0, str(ROOT))
 from crnn.infer import TorchRecognizer  # noqa: E402
 
 
+def _stem(rel: str) -> str:
+    return Path(rel).stem.rsplit("_L", 1)[0]
+
+
 def main() -> int:
-    weight = sys.argv[1] if len(sys.argv) > 1 else "crnn_runs/exp1/best.pth"
+    weight = sys.argv[1] if len(sys.argv) > 1 else "crnn_runs/full_v1/weights/best.pth"
     rec = TorchRecognizer(ROOT / weight if not Path(weight).is_absolute() else weight)
 
-    clean = set((ROOT / "data" / "clean_stems.txt").read_text(encoding="utf-8").split())
+    clean_file = ROOT / "data" / "clean_stems.txt"
+    clean = set(clean_file.read_text(encoding="utf-8").split()) if clean_file.exists() else set()
     data_dir = ROOT / "data" / "rec_dataset"
 
     groups = defaultdict(list)
+    stems = set()
     for split in ("train.txt", "val.txt"):
         f = data_dir / split
         if not f.exists():
@@ -33,13 +39,21 @@ def main() -> int:
             if not line.strip():
                 continue
             rel, gt = line.split("\t")
-            stem = Path(rel).stem.rsplit("_L", 1)[0]
+            stem = _stem(rel)
+            stems.add(stem)
             pred, score = rec.predict(data_dir / rel)
             item = (Path(rel).name, pred, gt, score)
             groups[tag].append(item)
             groups["全部"].append(item)
             if stem in clean:
                 groups[f"{tag}/干净"].append(item)
+
+    # 干净清单按 stem 匹配；数据集换过之后它会静默失配，分组直接消失，
+    # 容易被误读成「这批数据没有干净样本」，所以要显式提示。
+    if clean and not (clean & stems):
+        print(f"注意：data/clean_stems.txt 里 {len(clean)} 个 stem 与当前数据集 0 匹配，"
+              f"「干净」分组不会出现。\n"
+              f"      重跑 tools/check_edge_ink.py 可刷新该清单。\n")
 
     total_all = len(groups["全部"])
     for name in ("全部", "训练集", "验证集", "验证集/干净", "训练集/干净"):

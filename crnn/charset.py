@@ -75,3 +75,14 @@ class Charset:
     def load(cls, path: str | Path) -> "Charset":
         data = json.loads(Path(path).read_text(encoding="utf-8"))
         return cls(data["chars"])
+
+
+def missing_chars(texts: Iterable[str], charset: Charset) -> List[str]:
+    """返回 texts 中出现、但字符表里没有的字符（去重排序）。
+
+    encode() 遇到表外字符是静默跳过的，训练时会把标签悄悄削短
+    （'6A0428000T' 用数字表编码就变成 '60428000'），loss 好看但学的是错文本。
+    所以在建数据集之前用这个函数做一次覆盖校验，把问题挡在前面。
+    """
+    known = set(charset.chars)
+    return sorted({ch for t in texts for ch in t if ch and ch not in known})
